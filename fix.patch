@@ -1,0 +1,47 @@
+diff --git a/aiojobs/_scheduler.py b/aiojobs/_scheduler.py
+index 7765cb6..0a33194 100644
+--- a/aiojobs/_scheduler.py
++++ b/aiojobs/_scheduler.py
+@@ -252,8 +252,9 @@ class Scheduler(Collection[Job[object]]):
+             task = await self._failed_tasks.get()
+             if task is None:
+                 return  # closing
+-            # Await the failed task to suppress the "exception was never
++            # Retrieve the exception to suppress the "exception was never
+             # retrieved" warning; call_exception_handler() has already been
+-            # called by Job._done_callback.
+-            with suppress(Exception):
+-                await task  # should raise exception
++            # called by Job._done_callback. Awaiting the task here would
++            # re-raise BaseException subclasses from Scheduler.close().
++            if not task.cancelled():
++                task.exception()
+diff --git a/tests/test_scheduler.py b/tests/test_scheduler.py
+index ae9f0f4..b25b70a 100644
+--- a/tests/test_scheduler.py
++++ b/tests/test_scheduler.py
+@@ -176,6 +176,24 @@ async def test_exception_on_close(make_scheduler: _MakeScheduler) -> None:
+     exc_handler.assert_called_with(scheduler, expect)
+ 
+ 
++async def test_base_exception_does_not_escape_close() -> None:
++    exc_handler = mock.Mock()
++    scheduler = Scheduler(exception_handler=exc_handler)
++
++    class JobAbort(BaseException):
++        pass
++
++    async def coro() -> NoReturn:
++        raise JobAbort("job failed")
++
++    await scheduler.spawn(coro())
++    await asyncio.sleep(0)
++
++    await scheduler.close()
++
++    assert exc_handler.call_count == 1
++
++
+ async def test_close_timeout(make_scheduler: _MakeScheduler) -> None:
+     s1 = await make_scheduler()
+     assert s1.close_timeout == 0.1
